@@ -14,17 +14,17 @@ func TestMarkdownToSlackMrkdwn_InlineLatexAndCurrencySafety(t *testing.T) {
 		{
 			name: "inline greek sets and subscripts",
 			in:   `Loss $\mathcal{L}_{\text{total}}(\theta) \le \lambda \|\theta\|_2^2$ for $x_i \in \mathbb{R}^d$.`,
-			want: "Loss ℒ_total(θ) ≤ λ ‖θ‖₂² for xᵢ ∈ ℝ^d.",
+			want: "Loss `ℒ_total(θ) ≤ λ ‖θ‖₂²` for xᵢ ∈ ℝᵈ.",
 		},
 		{
 			name: "inline paren math",
 			in:   `Gradient \(\nabla_\theta J(\theta) \approx 0\) converges.`,
-			want: "Gradient ∇_θ J(θ) ≈ 0 converges.",
+			want: "Gradient `∇_θ J(θ) ≈ 0` converges.",
 		},
 		{
-			name: "star in math does not trigger slack bold",
-			in:   `Optimal $\theta^*$ minimizes $f(\theta^*)$.`,
-			want: "Optimal θ* minimizes f(θ*).",
+			name: "star in math uses unicode asterisk so slack bold never collides",
+			in:   `Optimal $\theta^*$ minimizes $f(\theta^*)$ with $\bar{\alpha}_t$ and $\mathbf{0}^\top$.`,
+			want: "Optimal θ∗ minimizes f(θ∗) with α\u0304ₜ and 0ᵀ.",
 		},
 		{
 			name: "currency amounts stay untouched",

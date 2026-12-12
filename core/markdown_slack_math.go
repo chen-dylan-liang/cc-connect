@@ -158,11 +158,21 @@ func replaceInlineLatexMath(s string, nextPH func(string) string) string {
 		if len(sm) < 2 || strings.TrimSpace(sm[1]) == "" {
 			return m
 		}
-		return nextPH(LatexToUnicode(sm[1]))
+		return nextPH(protectSlackInlineMath(LatexToUnicode(sm[1])))
 	})
 
 	// Single-dollar inline math ($...$), carefully avoiding currency like $5 or $100-$200.
 	return replaceSingleDollarMath(s, nextPH)
+}
+
+// protectSlackInlineMath prevents Slack's client-side mrkdwn parser from
+// swallowing literal `_` (unmappable subscripts like `_θ` or `_diff`) into
+// _italic_ spans by wrapping only those fallback expressions in backticks.
+func protectSlackInlineMath(rendered string) string {
+	if strings.Contains(rendered, "_") && !strings.Contains(rendered, "`") && !strings.Contains(rendered, "\n") {
+		return "`" + rendered + "`"
+	}
+	return rendered
 }
 
 func replaceSingleDollarMath(s string, nextPH func(string) string) string {
@@ -212,7 +222,7 @@ func replaceSingleDollarMath(s string, nextPH func(string) string) string {
 			i++
 			continue
 		}
-		b.WriteString(nextPH(LatexToUnicode(inner)))
+		b.WriteString(nextPH(protectSlackInlineMath(LatexToUnicode(inner))))
 		i = found + 1
 	}
 	return b.String()
@@ -273,9 +283,17 @@ func LatexToUnicode(expr string) string {
 	s = strings.ReplaceAll(s, `\!`, "")
 	s = strings.ReplaceAll(s, `\|`, "‖")
 
-	// Styled font wrappers: \mathbb{R}, \mathcal{L}, \text{foo}, \mathbf{x}, etc.
+	// Styled font wrappers and combining accents (\bar, \hat, \tilde, \vec, \dot).
 	s = expandFontMacro(s, `\mathbb`, mapBlackboard)
 	s = expandFontMacro(s, `\mathcal`, mapCalligraphic)
+	s = expandFontMacro(s, `\bar`, func(in string) string { return applyCombiningAccent(in, '\u0304') })
+	s = expandFontMacro(s, `\overline`, func(in string) string { return applyCombiningAccent(in, '\u0304') })
+	s = expandFontMacro(s, `\hat`, func(in string) string { return applyCombiningAccent(in, '\u0302') })
+	s = expandFontMacro(s, `\widehat`, func(in string) string { return applyCombiningAccent(in, '\u0302') })
+	s = expandFontMacro(s, `\tilde`, func(in string) string { return applyCombiningAccent(in, '\u0303') })
+	s = expandFontMacro(s, `\widetilde`, func(in string) string { return applyCombiningAccent(in, '\u0303') })
+	s = expandFontMacro(s, `\vec`, func(in string) string { return applyCombiningAccent(in, '\u20d7') })
+	s = expandFontMacro(s, `\dot`, func(in string) string { return applyCombiningAccent(in, '\u0307') })
 	for _, unwrap := range []string{`\text`, `\textrm`, `\textit`, `\textbf`, `\mathrm`, `\mathbf`, `\mathit`, `\mathsf`, `\mathtt`, `\bm`, `\boldsymbol`, `\operatorname`} {
 		s = expandFontMacro(s, unwrap, func(in string) string { return in })
 	}
@@ -304,6 +322,10 @@ func LatexToUnicode(expr string) string {
 
 	// Convert ^ and _ groups into Unicode superscripts/subscripts where crisp.
 	s = convertScripts(s)
+
+	// Replace raw ASCII `*` with mathematical asterisk `∗` (U+2217) so Slack's
+	// client-side *bold* parser never swallows two math asterisks on one line.
+	s = strings.ReplaceAll(s, "*", "∗")
 
 	// Remove leftover grouping braces while preserving escaped braces.
 	s = strings.ReplaceAll(s, `\{`, "\x00LB\x00")
@@ -493,7 +515,7 @@ func convertScripts(s string) string {
 			}
 		}
 		if ch == '^' && raw == "*" {
-			b.WriteByte('*')
+			b.WriteString("∗")
 		} else if ch == '^' && utf8.RuneCountInString(raw) > 1 {
 			b.WriteString("^(" + raw + ")")
 		} else {
@@ -518,6 +540,21 @@ func mapAllRunes(s string, table map[rune]rune) (string, bool) {
 		b.WriteRune(m)
 	}
 	return b.String(), true
+}
+
+func applyCombiningAccent(s string, accent rune) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	// Resolve a single LaTeX symbol like \alpha before attaching combining mark.
+	if rep, ok := latexSymbols[s]; ok {
+		return rep + string(accent)
+	}
+	if utf8.RuneCountInString(s) == 1 {
+		return s + string(accent)
+	}
+	return s
 }
 
 func mapBlackboard(s string) string {
@@ -557,7 +594,13 @@ var calligraphicMap = map[rune]rune{
 
 var unicodeSup = map[rune]rune{
 	'0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
-	'+': '⁺', '-': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', 'n': 'ⁿ', 'i': 'ⁱ', 'T': 'ᵀ',
+	'+': '⁺', '-': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', '*': '∗', '\'': '′', '⊤': 'ᵀ',
+	'a': 'ᵃ', 'b': 'ᵇ', 'c': 'ᶜ', 'd': 'ᵈ', 'e': 'ᵉ', 'f': 'ᶠ', 'g': 'ᵍ', 'h': 'ʰ', 'i': 'ⁱ',
+	'j': 'ʲ', 'k': 'ᵏ', 'l': 'ˡ', 'm': 'ᵐ', 'n': 'ⁿ', 'o': 'ᵒ', 'p': 'ᵖ', 'r': 'ʳ', 's': 'ˢ',
+	't': 'ᵗ', 'u': 'ᵘ', 'v': 'ᵛ', 'w': 'ʷ', 'x': 'ˣ', 'y': 'ʸ', 'z': 'ᶻ',
+	'A': 'ᴬ', 'B': 'ᴮ', 'D': 'ᴰ', 'E': 'ᴱ', 'G': 'ᴳ', 'H': 'ᴴ', 'I': 'ᴵ', 'J': 'ᴶ', 'K': 'ᴷ',
+	'L': 'ᴸ', 'M': 'ᴹ', 'N': 'ᴺ', 'O': 'ᴼ', 'P': 'ᴾ', 'R': 'ᴿ', 'T': 'ᵀ', 'U': 'ᵁ', 'V': 'ⱽ', 'W': 'ᵂ',
+	'β': 'ᵝ', 'γ': 'ᵞ', 'δ': 'ᵟ', 'ε': 'ᵋ', 'θ': 'ᶿ', 'ι': 'ᶥ', 'φ': 'ᵠ', 'χ': 'ᵡ',
 }
 
 var unicodeSub = map[rune]rune{
@@ -565,6 +608,7 @@ var unicodeSub = map[rune]rune{
 	'+': '₊', '-': '₋', '=': '₌', '(': '₍', ')': '₎',
 	'a': 'ₐ', 'e': 'ₑ', 'h': 'ₕ', 'i': 'ᵢ', 'j': 'ⱼ', 'k': 'ₖ', 'l': 'ₗ', 'm': 'ₘ',
 	'n': 'ₙ', 'o': 'ₒ', 'p': 'ₚ', 'r': 'ᵣ', 's': 'ₛ', 't': 'ₜ', 'u': 'ᵤ', 'v': 'ᵥ', 'x': 'ₓ',
+	'β': 'ᵦ', 'γ': 'ᵧ', 'ρ': 'ᵨ', 'φ': 'ᵩ', 'χ': 'ᵪ',
 }
 
 var latexFuncNames = map[string]struct{}{
