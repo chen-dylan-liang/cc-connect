@@ -52,7 +52,7 @@ type Platform struct {
 	requireMention               bool     // channels reply only when @-mentioned (DMs always pass)
 	threadRequireExplicitMention bool     // if true, disable thread auto-follow (require @ on every msg)
 	renderLatexImages            bool     // opt-in: render display LaTeX blocks into a dark-mode PNG equation card
-	latexRenderer                func(ctx context.Context, blocks []string) ([]byte, error)
+	latexRenderer                func(ctx context.Context, blocks []string) ([][]byte, error)
 	botUserID                    string   // our own user id (auth.test), for <@bot> mention detection
 	participatedThreads          sync.Map // key "channel:thread_ts"; threads the bot has replied in
 	client                       *slack.Client

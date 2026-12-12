@@ -113,12 +113,17 @@ func extractDisplayMathSegment(seg string, blocks *[]string) string {
 	}
 
 	var b strings.Builder
-	b.Grow(len(protected))
+	b.Grow(len(protected) + len(kept)*16)
 	cursor := 0
 	for _, m := range kept {
 		b.WriteString(protected[cursor:m.start])
 		*blocks = append(*blocks, m.body)
-		fmt.Fprintf(&b, "*(Eq. %d)*", len(*blocks))
+		eqNum := len(*blocks)
+		if !strings.ContainsAny(m.body, "\r\n`") {
+			fmt.Fprintf(&b, "*(Eq. %d)* `%s`", eqNum, m.body)
+		} else {
+			fmt.Fprintf(&b, "*(Eq. %d)*\n```tex\n%s\n```", eqNum, m.body)
+		}
 		cursor = m.end
 	}
 	b.WriteString(protected[cursor:])

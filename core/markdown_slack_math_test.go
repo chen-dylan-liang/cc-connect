@@ -73,7 +73,13 @@ func TestExtractDisplayMath(t *testing.T) {
 	if len(blocks) != 3 {
 		t.Fatalf("blocks = %d, want 3: %#v", len(blocks), blocks)
 	}
-	for _, want := range []string{"*(Eq. 1)*", "*(Eq. 2)*", "*(Eq. 3)*", "`$$not_math$$`", "$$also_code$$"} {
+	for _, want := range []string{
+		"*(Eq. 1)* `\\mathcal{L}(\\theta) = \\frac{1}{N}\\sum_{i=1}^N \\ell_i`",
+		"*(Eq. 2)* `\\nabla_\\theta J = 0`",
+		"*(Eq. 3)*\n```tex\n\\begin{align*}",
+		"`$$not_math$$`",
+		"$$also_code$$",
+	} {
 		if !strings.Contains(rewritten, want) {
 			t.Fatalf("rewritten missing %q:\n%s", want, rewritten)
 		}
