@@ -7534,7 +7534,7 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 			// for the next turn instead of returning.
 			state.mu.Lock()
 			droppedStale := 0
-			for len(state.pendingMessages) > 0 && e.isQueuedUserMessageStaleForDrainLocked(state, state.pendingMessages[0].userMessageTimeMs) {
+			for len(state.pendingMessages) > 0 && state.pendingMessages[0].preSentDone == nil && e.isQueuedUserMessageStaleForDrainLocked(state, state.pendingMessages[0].userMessageTimeMs) {
 				stale := state.pendingMessages[0]
 				e.taskStatuses.Transition(stale.msgSessionKey, stale.messageID, TaskFailed)
 				state.pendingMessages = state.pendingMessages[1:]
@@ -7578,35 +7578,42 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 				// Agent continues working — don't add done reaction for this turn.
 				doneReaction = nil
 
-				// Drain stale events before starting the next turn. Between
-				// EventResult and Send(), the only buffered events would be
-				// stale leftovers (e.g. a deferred EventError from cmd.Wait()).
-				drainEvents(state.agentSession.Events())
-
 				if pendingSend != nil {
 					if err := <-pendingSend; err != nil {
 						slog.Debug("async send error before queued turn", "error", err)
 					}
 				}
 
-				queuedPrompt := queued.content
-				if !synthetic {
-					queuedPrompt = e.buildSenderPrompt(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey)
-				}
+				if queued.preSentDone != nil {
+					// Prompt was already dispatched concurrently via StartConcurrentPrompt;
+					// preserve any events buffered for the steered turn and wait on its
+					// existing completion channel instead of calling Send a second time.
+					pendingSend = queued.preSentDone
+				} else {
+					// Drain stale events before starting the next turn. Between
+					// EventResult and Send(), the only buffered events would be
+					// stale leftovers (e.g. a deferred EventError from cmd.Wait()).
+					drainEvents(state.agentSession.Events())
 
-				state.mu.Lock()
-				as := state.agentSession // capture under lock to avoid race with cleanup
-				state.mu.Unlock()
-
-				nextSend := make(chan error, 1)
-				go func() {
-					if as == nil {
-						nextSend <- fmt.Errorf("agent session became nil")
-						return
+					queuedPrompt := queued.content
+					if !synthetic {
+						queuedPrompt = e.buildSenderPrompt(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey)
 					}
-					nextSend <- as.Send(queuedPrompt, queued.messageID, queued.images, queued.files)
-				}()
-				pendingSend = nextSend
+
+					state.mu.Lock()
+					as := state.agentSession // capture under lock to avoid race with cleanup
+					state.mu.Unlock()
+
+					nextSend := make(chan error, 1)
+					go func() {
+						if as == nil {
+							nextSend <- fmt.Errorf("agent session became nil")
+							return
+						}
+						nextSend <- as.Send(queuedPrompt, queued.messageID, queued.images, queued.files)
+					}()
+					pendingSend = nextSend
+				}
 
 				// Detect language now (deferred from queue time to avoid
 				// flipping locale while the previous turn is still running).
